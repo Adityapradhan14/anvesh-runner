@@ -1,0 +1,96 @@
+name: radar
+
+# Runs Anvesh from this PUBLIC repo (free Actions minutes) against the PRIVATE repo Adityapradhan14/anvesh-data:
+# config from its main branch, state from its state branch, pushed back with a deploy key (secret DATA_DEPLOY_KEY).
+# The public log shows only the summary line and failing source names; the full log is saved as
+# state/last_run.log in the private repo. Started by cron-job.org through workflow_dispatch (every 3 h).
+on:
+  workflow_dispatch:
+    inputs:
+      test_alert:
+        description: "Fail on purpose to test the Telegram failure alert"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: radar
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out config (private anvesh-data)
+        uses: actions/checkout@v7
+        with:
+          repository: Adityapradhan14/anvesh-data
+          ssh-key: ${{ secrets.DATA_DEPLOY_KEY }}
+
+      - name: Check out state branch (private anvesh-data)
+        uses: actions/checkout@v7
+        with:
+          repository: Adityapradhan14/anvesh-data
+          ref: state
+          path: state
+          ssh-key: ${{ secrets.DATA_DEPLOY_KEY }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: pip install -r requirements.txt
+
+      - name: Fail on purpose (manual alert test only)
+        if: inputs.test_alert
+        run: |
+          echo "test_alert was ticked: failing so the alert step runs"
+          exit 1
+
+      - name: Run radar
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
+          ADZUNA_APP_ID: ${{ secrets.ADZUNA_APP_ID }}
+          ADZUNA_APP_KEY: ${{ secrets.ADZUNA_APP_KEY }}
+        run: |
+          rc=0
+          anvesh run --config . --state-dir state > run.log 2>&1 || rc=$?
+          # public log: counts and failing source names only; the full log stays private (state/last_run.log)
+          grep -E '^fetched [0-9]+ signals' run.log || true
+          grep -E '^FAIL ' run.log | sed -E 's/^FAIL ([A-Za-z0-9_.:-]+):.*/FAIL \1/' || true
+          grep -E '^(sent [0-9]+ message|nothing new|delivered [0-9]+ of)' run.log || true
+          if [ "$rc" -ne 0 ]; then echo "anvesh exited with $rc (details in state/last_run.log)"; fi
+          cp run.log state/last_run.log
+          exit $rc
+
+      - name: Save state
+        if: always()
+        working-directory: state
+        run: |
+          rm -f last_run.txt
+          git config user.name "radar-bot"
+          git config user.email "radar-bot@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -q -m "state: $(date -u +%FT%TZ)"
+          git push -q origin HEAD:state
+
+      - name: Alert on failure
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TRIGGER: ${{ github.event_name }}
+        run: |
+          curl -sS --fail --max-time 20 -o /dev/null \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=Anvesh run failed (${TRIGGER}). Log: ${RUN_URL}" \
+            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage"
