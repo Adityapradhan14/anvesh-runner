@@ -22,7 +22,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25   # 2026-12-10: bigger run budgets (~15-16 min runs)
     steps:
       - name: Check out config (private anvesh-data)
         uses: actions/checkout@v7
