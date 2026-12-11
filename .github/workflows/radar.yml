@@ -22,7 +22,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 40   # 2026-12-10: discovery 900 s + first read of ~170 investor lists
+    timeout-minutes: 60   # 2026-12-11: discovery 1800 s while the backlog clears
     steps:
       - name: Check out config (private anvesh-data)
         uses: actions/checkout@v7
